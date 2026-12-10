@@ -74,6 +74,8 @@ def create_label(*, user):
 
     # Commit the label
     try:
+        # The name may still be held by a deleted label
+        free_label_name(args['labelName'], args['p_id'])
         db.session.add(label)
         # Flushing updates the id of the label object
         db.session.flush()
@@ -152,6 +154,10 @@ def edit_label(*, user):
     if label.description != args['labelDescription']:
         __record_description_edit(
             label.id, args['labelName'], args['p_id'], user.id)
+
+    # The new name may still be held by a deleted label
+    if label.name != args['labelName']:
+        free_label_name(args['labelName'], args['p_id'])
 
     db.session.execute(
         update(Label)
@@ -268,9 +274,10 @@ def merge_route(*, user):
         return make_response("Input contains a forbidden character", 511)
 
     # Check if label name is taken
+    # The labels being merged do not count, so the new label can keep the name of one of them
     try:
         # If taken send response
-        if label_name_taken(args['newLabelName'], 0, args['p_id']):
+        if label_name_taken(args['newLabelName'], 0, args['p_id'], ignored_ids=args['mergedLabels']):
             return make_response("Label name already exists", 400)
     # If something went wrong with checking, send back error
     except OperationalError as err:
@@ -306,17 +313,12 @@ def merge_route(*, user):
         # Check labels are of the same type
         if label.lt_id != labels[0].lt_id:
             return make_response('Labels must be of the same type', 400)
+        # Deleted labels cannot be merged
+        if label.deleted:
+            return make_response('Deleted labels cannot be merged', 400)
 
-    # Create new label
-    new_label = Label(
-        name=args['newLabelName'],
-        description=args['newLabelDescription'],
-        lt_id=labels[0].lt_id,
-        p_id=args['p_id']
-    )
-
-    db.session.add(new_label)
-    db.session.flush()
+    # Names of the merged labels, stored before they are renamed below
+    label_names = [label.name for label in labels]
 
     # Artifact ids and label ids that are being affected
     artifact_changes_ids = select(
@@ -356,7 +358,35 @@ def merge_route(*, user):
         )
     ).all()
 
-    __record_merge(new_label, labels, args['p_id'], user.id,
+    # The merged labels are replaced by the new label, so they are (soft) deleted.
+    # They are kept for the history, but no longer shown or used.
+    db.session.execute(
+        update(Label)
+        .where(Label.id.in_(label_ids))
+        .values(deleted=True)
+    )
+    # The new label may reuse the name of a merged (or earlier deleted) label
+    free_label_name(args['newLabelName'], args['p_id'])
+
+    # Create new label
+    new_label = Label(
+        name=args['newLabelName'],
+        description=args['newLabelDescription'],
+        lt_id=labels[0].lt_id,
+        p_id=args['p_id']
+    )
+
+    db.session.add(new_label)
+    db.session.flush()
+
+    # Remember which label the merged labels were merged into
+    db.session.execute(
+        update(Label)
+        .where(Label.id.in_(label_ids))
+        .values(child_id=new_label.id)
+    )
+
+    __record_merge(new_label, label_names, args['p_id'], user.id,
                    args['labelTypeName'], artifact_changes, theme_changes)
 
     # Update all labellings
@@ -630,7 +660,7 @@ def __record_description_edit(l_id, old_name, p_id, u_id):
 """
 Records the merge of a list of labels in the label changelog
 @param new_label: the _object_ corresponding to the new label
-@param labels: a list of label _objects_ that were merged into the new label
+@param label_names: the names of the labels that were merged into the new label
 @param p_id: the project id all these labels belong to
 @param u_id: the id of the user that made the merge
 @param lt_name: the name of the label type of all these labels
@@ -648,12 +678,12 @@ Records the merge of a list of labels in the label changelog
 """
 
 
-def __record_merge(new_label, labels, p_id, u_id, lt_name, artifact_changes, theme_changes):
+def __record_merge(new_label, label_names, p_id, u_id, lt_name, artifact_changes, theme_changes):
     # PascalCase because it is a class
     LabelChange = Label.__change__
-    # Extract the names from the labels, and join them into a string separated by commas
+    # Join the names of the merged labels into a string separated by commas
     # This is used to encode a merge description
-    names = ','.join([label.name for label in labels])
+    names = ','.join(label_names)
 
     # Record change for the label
     # We say that it is the new label that was changed (it is a type of creation)
@@ -734,15 +764,46 @@ Function that checks if a label name is already taken
 """
 
 
-def label_name_taken(name, label_id, p_id):
+def label_name_taken(name, label_id, p_id, ignored_ids=()):
+    # Deleted (and merged) labels do not count: their name can be reused,
+    # see free_label_name
     return bool(db.session.scalars(
         select(Label)
         .where(
             Label.name == name,
             Label.p_id == p_id,
-            Label.id != label_id
+            Label.id != label_id,
+            Label.id.notin_(ignored_ids),
+            Label.deleted.isnot(True)
         ))
                 .first())
+
+
+"""
+Makes a label name available again when it is still held by deleted (or merged) labels.
+The database requires label names to be unique within a project, also for deleted labels,
+which are kept for the history. Such labels are renamed to "<name> (deleted <id>)".
+The history keeps showing the original name, because changes store the name themselves.
+@param name: the name that should become available
+@param p_id: the project the name should become available in
+"""
+
+
+def free_label_name(name, p_id):
+    holders = db.session.execute(
+        select(Label.id)
+        .where(Label.name == name, Label.p_id == p_id, Label.deleted.is_(True))
+    ).scalars().all()
+    for l_id in holders:
+        suffix = f" (deleted {l_id})"
+        # Label names can be at most 64 characters long
+        new_name = name[:64 - len(suffix)] + suffix
+        db.session.execute(
+            update(Label)
+            .where(Label.id == l_id)
+            .values(name=new_name)
+            .execution_options(synchronize_session=False)
+        )
 
 
 """

@@ -316,6 +316,72 @@ def test_merge(app, client):
     merge_label_helper(request_handler, {}, 'Success', 200)
 
 
+"""
+Merged labels are (soft) deleted, and the new label may reuse the name of one of them
+"""
+def test_merge_reuses_name(app, client):
+    request_handler = RequestHandler(app, client, 1)
+
+    # Merge Sad and Angry into Debugging
+    merge_label_helper(request_handler, {'mergedLabels': [2, 4], 'newLabelName': 'Debugging'}, 'Success', 200)
+    with app.app_context():
+        debugging = db.session.scalars(select(Label).where(Label.p_id == 1, Label.name == 'Debugging')).one()
+        first_id = debugging.id
+        for l_id in (2, 4):
+            label = db.session.get(Label, l_id)
+            assert label.deleted
+            assert label.child_id == first_id
+        # The merged labels are no longer listed
+        names = [entry['label']['name'] for entry in request_handler.get('/label/allLabels', {'p_id': 1}, True).json]
+        assert 'Sad' not in names and 'Angry' not in names and 'Debugging' in names
+
+    # Merge Debugging and Excited into a new label that is again called Debugging
+    merge_label_helper(request_handler, {'mergedLabels': [first_id, 3], 'newLabelName': 'Debugging'}, 'Success', 200)
+    with app.app_context():
+        debugging = db.session.scalars(
+            select(Label).where(Label.p_id == 1, Label.name == 'Debugging')).all()
+        assert len(debugging) == 1
+        assert debugging[0].id != first_id
+        old = db.session.get(Label, first_id)
+        assert old.deleted
+        assert old.name == f'Debugging (deleted {first_id})'
+        assert old.child_id == debugging[0].id
+
+    # Labels that are deleted or merged cannot be merged again
+    merge_label_helper(request_handler, {'mergedLabels': [first_id, 5]}, 'Deleted labels cannot be merged', 400)
+
+    # Labels that are not merged still block the name
+    merge_label_helper(request_handler, {'mergedLabels': [5, 6], 'newLabelName': 'Happy'},
+                       'Label name already exists', 400)
+
+
+"""
+The name of a deleted label can be used again, for new labels and when renaming labels
+"""
+def test_reuse_name_of_deleted_label(app, client):
+    request_handler = RequestHandler(app, client, 1)
+
+    # Delete Happy, then rename Scared to Happy
+    response = request_handler.post('/label/delete', {'p_id': 1, 'l_id': 1}, True)
+    assert response.status_code == 200
+    edit_label_helper(request_handler, {
+        'labelId': 6, 'labelName': 'Happy', 'labelDescription': 'Scared label', 'p_id': 1}, '', 200)
+
+    # Delete it again, then create a new label called Happy
+    response = request_handler.post('/label/delete', {'p_id': 1, 'l_id': 6}, True)
+    assert response.status_code == 200
+    with app.app_context():
+        create_label_helper(request_handler, {
+            'labelTypeId': 2, 'labelName': 'Happy', 'labelDescription': 'happy', 'p_id': 1}, 'Created', 201)
+        assert db.session.get(Label, 1).name == 'Happy (deleted 1)'
+        assert db.session.get(Label, 6).name == 'Happy (deleted 6)'
+
+    # A label that is not deleted still blocks its name
+    edit_label_helper(request_handler, {
+        'labelId': 7, 'labelName': 'Happy', 'labelDescription': 'Sleepy label', 'p_id': 1},
+        'Label name already exists', 400)
+
+
 def merge_label_helper(request_handler, altered_params, expected_text, expected_status):
     
     merge_params = {
