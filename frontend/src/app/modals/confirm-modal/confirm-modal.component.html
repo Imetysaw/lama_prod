@@ -5,6 +5,12 @@
         <div class="col">
             <div id="logout-header">Are you sure?</div>
             <p *ngIf="message" id="confirm-message">{{ message }}</p>
+            <!-- Text that has to be typed before the action can be confirmed -->
+            <div *ngIf="requiredText" id="confirm-required">
+                <label for="confirmRequiredInput">Type <strong>{{ requiredText }}</strong> to confirm:</label>
+                <input #requiredInput type="text" class="form-control" id="confirmRequiredInput" autocomplete="off"
+                    (input)="typedText = requiredInput.value" (keyup.enter)="confirm()">
+            </div>
         </div>
     </div>
 
@@ -18,7 +24,7 @@
         <!-- Log out button -->
         <div class="col-3 center-colu">
             <!-- Yes button, calls the logOut function when clicked, which logs out the user and redirects to login page -->
-            <button class="btn btn-primary" (click)="confirm()" id="yesButton">Yes</button>
+            <button class="btn btn-primary" (click)="confirm()" id="yesButton" [disabled]="!canConfirm">Yes</button>
         </div>
     </div>
 </div>

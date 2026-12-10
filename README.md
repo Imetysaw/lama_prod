@@ -187,6 +187,10 @@ To join an existing project the project admin of that project needs to add your 
 
 ![alt text](https://github.com/muctadir/lama/blob/main/images/SS2M.png?raw=true)
 
+#### Deleting a project
+
+Project admins can delete a project with the **Delete project** button at the bottom of the project settings page. You have to type the project name to confirm. Deleting a project permanently removes it for all members, together with its artifacts, labels, label types, themes, labellings and change history; user accounts are kept. This cannot be undone, so [export the labels](#exporting-labels) first if you still need them. Frozen projects can be deleted too.
+
 ### Uploading artifacts
 
 After participating in a project, for any functionality first artifacts have to be added. Artifacts can be added by navigating to the **Artifact management page**, from the navigation menu on the left after opening the project. On the artifact management page click the **Add artifact** button at the top right, and upload a _.txt_ file containing the artifact(s).

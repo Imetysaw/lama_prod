@@ -245,3 +245,11 @@ body {
     font-size: 13px;
     color: #6c757d;
 }
+
+// Delete project button, same size as the other buttons
+#deleteProjectButton {
+    width: 200px;
+    margin-left: 10px;
+    margin-right: 10px;
+    border-width: 2px;
+}

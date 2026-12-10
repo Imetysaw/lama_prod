@@ -619,4 +619,30 @@ export class ProjectSettingsComponent implements OnInit {
       this.toastCommService.emitChange([false, "An error occured when loading data from the server"]);
     }
   }
+
+  /**
+   * Deletes the project with everything in it, after the user confirmed by typing the
+   * project name. Returns to the home page afterwards.
+   *
+   * @trigger Button "Delete project" is clicked (project admins only)
+   */
+  deleteProject(): void {
+    const name = this.currentProject.getName();
+    const modalRef = this.modalService.open(ConfirmModalComponent, {});
+    modalRef.componentInstance.message =
+      `Project "${name}" will be deleted permanently for all its members, together with all its ` +
+      `artifacts, labels, label types, themes, labellings and history. This cannot be undone. ` +
+      `Export the labels first (Statistics page) if you still need them.`;
+    modalRef.componentInstance.requiredText = name;
+    modalRef.componentInstance.confirmEvent.subscribe(async () => {
+      try {
+        await this.requestHandler.post("/project/delete", {'p_id': this.currentProject.getId(), 'name': name}, true);
+        this.editModeService.isInEditMode.next(false);
+        this.toastCommService.emitChange([true, `Project "${name}" deleted`]);
+        this.router.navigate(['/home']);
+      } catch (e) {
+        this.toastCommService.emitChange([false, serverErrorMessage(e, "The project could not be deleted")]);
+      }
+    });
+  }
 }

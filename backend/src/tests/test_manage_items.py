@@ -175,3 +175,79 @@ def test_delete_artifact_validation(app, client):
     assert handler.post('/artifact/delete', {'p_id': 1, 'a_ids': []}, True).status_code == 400
     assert handler.post('/artifact/delete', {'p_id': 1, 'a_ids': ['x']}, True).status_code == 400
     assert handler.post('/artifact/delete', {'p_id': 1}, True).status_code == 400
+
+
+# --- Projects ------------------------------------------------------------------------
+
+def _project_row_counts(p_id):
+    """Number of rows per table that belong to a project (needs an app context)"""
+    from src.models.item_models import Theme, Highlight
+    from src.models.project_models import Membership, Project
+    tables = {
+        'project': select(func.count()).select_from(Project).where(Project.id == p_id),
+        'membership': select(func.count()).select_from(Membership).where(Membership.p_id == p_id),
+        'label_type': select(func.count()).select_from(LabelType).where(LabelType.p_id == p_id),
+        'label': select(func.count()).select_from(Label).where(Label.p_id == p_id),
+        'theme': select(func.count()).select_from(Theme).where(Theme.p_id == p_id),
+        'artifact': select(func.count()).select_from(Artifact).where(Artifact.p_id == p_id),
+        'labelling': select(func.count()).select_from(Labelling).where(Labelling.p_id == p_id),
+        'highlight': select(func.count()).select_from(Highlight).where(Highlight.p_id == p_id),
+        'label_to_theme': select(func.count()).select_from(label_to_theme).where(label_to_theme.c.p_id == p_id),
+    }
+    for item_class in (Artifact, Label, Theme):
+        change = item_class.__change__
+        tables[change.__tablename__] = select(func.count()).select_from(change).where(change.p_id == p_id)
+    return {name: db.session.scalar(stmt) for name, stmt in tables.items()}
+
+
+def test_delete_project(app, client):
+    from src.models.auth_models import User
+    with app.app_context():
+        before = _project_row_counts(1)
+        other_before = _project_row_counts(2)
+        n_users = db.session.scalar(select(func.count()).select_from(User))
+    # Project 1 has data in (almost) every table
+    for table in ('membership', 'label_type', 'label', 'theme', 'artifact', 'labelling', 'label_to_theme'):
+        assert before[table] > 0, table
+
+    # User 2 is an admin of project 1
+    handler = RequestHandler(app, client, 2)
+    response = handler.post('/project/delete', {'p_id': 1, 'name': 'Project 1'}, True)
+    assert response.status_code == 200
+
+    with app.app_context():
+        assert all(count == 0 for count in _project_row_counts(1).values())
+        # Other projects and the user accounts are untouched
+        assert _project_row_counts(2) == other_before
+        assert db.session.scalar(select(func.count()).select_from(User)) == n_users
+
+    # The project is gone for its former members, the rest still works
+    assert handler.get('/project/settings', {'p_id': 1}, True).status_code == 401
+    home = handler.get('/project/home', {}, True)
+    assert home.status_code == 200
+    assert 1 not in [entry['project']['id'] for entry in home.json]
+
+
+def test_delete_frozen_project(app, client):
+    from src.models.project_models import Project
+    with app.app_context():
+        db.session.get(Project, 1).frozen = True
+        db.session.commit()
+    response = RequestHandler(app, client, 2).post('/project/delete', {'p_id': 1, 'name': 'Project 1'}, True)
+    assert response.status_code == 200
+
+
+def test_delete_project_validation(app, client):
+    from src.models.project_models import Project
+    # User 6 is a member, but not an admin, of project 1
+    assert RequestHandler(app, client, 6).post(
+        '/project/delete', {'p_id': 1, 'name': 'Project 1'}, True).status_code == 401
+    # User 2 is not a member of project 4
+    assert RequestHandler(app, client, 2).post(
+        '/project/delete', {'p_id': 4, 'name': 'Project 4'}, True).status_code == 401
+    handler = RequestHandler(app, client, 2)
+    # Wrong or missing confirmation name
+    assert handler.post('/project/delete', {'p_id': 1, 'name': 'Project 2'}, True).status_code == 400
+    assert handler.post('/project/delete', {'p_id': 1}, True).status_code == 400
+    with app.app_context():
+        assert db.session.get(Project, 1) is not None

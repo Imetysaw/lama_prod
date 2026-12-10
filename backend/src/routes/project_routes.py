@@ -6,10 +6,10 @@
 from src.models.project_models import Membership
 from src.models import db
 from src.models.auth_models import User, UserStatus
-from src.models.item_models import Artifact, LabelType, Labelling, Label
+from src.models.item_models import Artifact, LabelType, Labelling, Label, Theme, Highlight, label_to_theme
 from src.models.project_models import Project, Membership
 from flask import jsonify, Blueprint, make_response, request
-from sqlalchemy import select, func, update, distinct
+from sqlalchemy import select, func, update, distinct, delete
 from src.app_util import login_required, check_args, in_project, check_string, check_whitespaces, in_project, not_frozen
 from sqlalchemy.exc import OperationalError, IntegrityError
 from src.routes.conflict_routes import nr_project_conflicts, nr_user_conflicts
@@ -761,3 +761,67 @@ def get_users_in_project(p_id):
         Membership.deleted == False,
         User.status == UserStatus.approved
     )).all()
+
+
+"""
+Deletes a project with everything in it: artifacts, labels, label types, themes,
+labellings, highlights, change history and memberships. User accounts are kept.
+This cannot be undone. Only project admins can do this; frozen projects can be deleted too.
+@params a dictionary of the form: {
+    p_id: ID of the project
+    name: the name of the project, as a confirmation that the right project is deleted
+}
+"""
+@project_routes.route("/delete", methods=["POST"])
+@login_required
+@in_project
+def delete_project(*, membership):
+    if not membership.admin:
+        return make_response('Only project admins can delete a project', 401)
+
+    args = request.json
+    if not check_args(['p_id', 'name'], args):
+        return make_response('Bad Request', 400)
+
+    project = db.session.get(Project, args['p_id'])
+    if not project:
+        return make_response('Project does not exist', 400)
+    if args['name'] != project.name:
+        return make_response('The project name does not match', 400)
+
+    p_id = project.id
+
+    def run(statement):
+        db.session.execute(statement.execution_options(synchronize_session=False))
+
+    try:
+        # Rows that refer to the items of the project
+        run(delete(Labelling).where(Labelling.p_id == p_id))
+        run(delete(Highlight).where(Highlight.p_id == p_id))
+        run(delete(label_to_theme).where(label_to_theme.c.p_id == p_id))
+        # p_id is nullable in this table, so also match on the labels and themes of the project
+        run(delete(label_to_theme).where(
+            label_to_theme.c.l_id.in_(select(Label.id).where(Label.p_id == p_id))))
+        run(delete(label_to_theme).where(
+            label_to_theme.c.t_id.in_(select(Theme.id).where(Theme.p_id == p_id))))
+        # Change history of artifacts, labels and themes
+        for item_class in (Artifact, Label, Theme):
+            run(delete(item_class.__change__).where(item_class.__change__.p_id == p_id))
+        # Items refer to items of the same kind (merged labels, sub-themes, split artifacts).
+        # Remove these references first, so the rows can be deleted in any order.
+        run(update(Label).where(Label.p_id == p_id).values(child_id=None))
+        run(update(Theme).where(Theme.p_id == p_id).values(super_theme_id=None))
+        run(update(Artifact).where(Artifact.p_id == p_id).values(parent_id=None))
+        # The items, the memberships and finally the project itself
+        run(delete(Label).where(Label.p_id == p_id))
+        run(delete(Theme).where(Theme.p_id == p_id))
+        run(delete(Artifact).where(Artifact.p_id == p_id))
+        run(delete(LabelType).where(LabelType.p_id == p_id))
+        run(delete(Membership).where(Membership.p_id == p_id))
+        run(delete(Project).where(Project.id == p_id))
+        db.session.commit()
+    except (OperationalError, IntegrityError):
+        db.session.rollback()
+        return make_response('Internal Server Error', 503)
+
+    return make_response('Project deleted', 200)

@@ -38,4 +38,22 @@ describe('ConfirmModalComponent', () => {
     expect(spy).toHaveBeenCalledWith(true);
     expect(spy2).toHaveBeenCalled();
   });
+
+  it('should only confirm after the required text is typed', () => {
+    let spy = spyOn(component["confirmEvent"], "emit");
+    spyOn(component["activeModal"], "close");
+    component.requiredText = "My project";
+
+    // Nothing typed, or the wrong text
+    expect(component.canConfirm).toBeFalse();
+    component.typedText = "my project";
+    component.confirm();
+    expect(spy).not.toHaveBeenCalled();
+
+    // The right text
+    component.typedText = "My project";
+    expect(component.canConfirm).toBeTrue();
+    component.confirm();
+    expect(spy).toHaveBeenCalledWith(true);
+  });
 });

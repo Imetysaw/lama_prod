@@ -611,4 +611,42 @@ describe('ProjectSettingsComponent', () => {
     await new Promise(resolve => setTimeout(resolve));
     expect(postSpy).toHaveBeenCalledWith('/labeltype/delete', {'p_id': component.currentProject.getId(), 'lt_id': 1}, true);
   })
+
+  // Deleting the project asks to type the project name, then calls the backend and goes home
+  it('should delete the project after confirmation', async () => {
+    const confirmEvent = new EventEmitter<boolean>();
+    const instance: any = {confirmEvent: confirmEvent};
+    const openSpy = spyOn(modalService, 'open').and.returnValue({componentInstance: instance} as any);
+    const postSpy = spyOn(component.requestHandler, 'post').and.returnValue(Promise.resolve('Project deleted'));
+    const navigateSpy = spyOn(component['router'], 'navigate');
+    component.currentProject.setName('My project');
+
+    component.deleteProject();
+    expect(openSpy).toHaveBeenCalled();
+    // The project name has to be typed, and nothing is deleted before confirming
+    expect(instance.requiredText).toEqual('My project');
+    expect(postSpy).not.toHaveBeenCalled();
+
+    confirmEvent.emit(true);
+    await new Promise(resolve => setTimeout(resolve));
+    expect(postSpy).toHaveBeenCalledWith('/project/delete',
+      {'p_id': component.currentProject.getId(), 'name': 'My project'}, true);
+    expect(navigateSpy).toHaveBeenCalledWith(['/home']);
+  })
+
+  // A failed deletion keeps the user on the page
+  it('should stay on the page if deleting the project fails', async () => {
+    const confirmEvent = new EventEmitter<boolean>();
+    spyOn(modalService, 'open').and.returnValue({componentInstance: {confirmEvent: confirmEvent}} as any);
+    spyOn(component.requestHandler, 'post').and.returnValue(Promise.reject({response: {data: 'The project name does not match'}}));
+    const navigateSpy = spyOn(component['router'], 'navigate');
+    const toastSpy = spyOn(component['toastCommService'], 'emitChange');
+
+    component.deleteProject();
+    confirmEvent.emit(true);
+    await new Promise(resolve => setTimeout(resolve));
+
+    expect(navigateSpy).not.toHaveBeenCalled();
+    expect(toastSpy).toHaveBeenCalledWith([false, 'The project name does not match']);
+  })
 });

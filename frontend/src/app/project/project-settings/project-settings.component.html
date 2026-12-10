@@ -374,6 +374,12 @@
         </div>
 
         <div class="row justify-content-end">
+            <!-- Delete project button (project admins, also for frozen projects) -->
+            <button *ngIf="adminMembers[currentUserId]" type="button"
+                class="btn btn-outline-danger text-nowrap float-end" id="deleteProjectButton"
+                (click)="deleteProject()">
+                <em class="bi bi-trash"></em> Delete project
+            </button>
             <!-- Edit button -->
             <button *ngIf="!isInEditMode && !currentProject.getFrozen() && adminMembers[currentUserId]" type="button"
                 class="btn btn-secondary text-nowrap float-end" id="editProjectButton" (click)="clickEdit()">

@@ -48,3 +48,13 @@ $orange-shade: #ed5a06;
     margin-bottom: 0;
     white-space: pre-line;
 }
+
+// Text that has to be typed to confirm
+#confirm-required {
+    padding-top: 12px;
+    text-align: center;
+
+    input {
+        margin-top: 6px;
+    }
+}
